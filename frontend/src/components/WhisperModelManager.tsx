@@ -186,6 +186,21 @@ export function ModelManager({
     initializeModels();
   }, [initialized, selectedModel, onModelSelect]);
 
+  useEffect(() => {
+    let active = true;
+    const subscription = listen('whisper-model-folder-changed', () => {
+      void WhisperAPI.getAvailableModels().then(models => {
+        if (active) setModels(models);
+      }).catch(error => {
+        if (active) console.error('Could not refresh Whisper models:', error);
+      });
+    });
+    return () => {
+      active = false;
+      void subscription.then(unlisten => unlisten()).catch(() => {});
+    };
+  }, []);
+
   // Set up event listeners for download progress
   useEffect(() => {
     let unlistenProgress: (() => void) | null = null;

@@ -51,6 +51,7 @@ pub mod anthropic;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod portable_update;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -777,6 +778,8 @@ pub fn run() {
             analytics::commands::track_analytics_transparency_viewed,
             whisper_engine::commands::whisper_init,
             whisper_engine::commands::whisper_get_available_models,
+            whisper_engine::commands::whisper_get_shared_folder,
+            whisper_engine::commands::whisper_choose_shared_folder,
             whisper_engine::commands::whisper_get_compute,
             whisper_engine::commands::whisper_set_compute,
             whisper_engine::commands::whisper_load_model,
@@ -911,6 +914,9 @@ pub fn run() {
             // Language preference commands
             set_language_preference,
             fork_update_feed_configured,
+            portable_update::is_portable_build,
+            portable_update::install_portable_update,
+            portable_update::portable_update_error,
             // Notification system commands
             notifications::commands::get_notification_settings,
             notifications::commands::set_notification_settings,

@@ -51,6 +51,12 @@ For a nonstandard database, configure a local stdio server with this command ins
 
 The connector opens Meetily's SQLite database read-only. It lists meetings with saved transcript text and reads selected transcripts in pages. The chosen AI service receives the transcript when you request notes from it. Notes appear in the chat.
 
+## Windows ZIP updates and shared Whisper models
+
+Extract the ZIP into a folder your Windows account can write to. Starting with 0.5.3, the ZIP edition checks for its own signed update under **Settings → Software updates**. It replaces the app files in that folder and restarts Meetily. The first upgrade from an older ZIP needs a fresh extraction.
+
+The Community Edition and Meetily - EC use the same default model folder. Under **Settings → Transcription → Existing Whisper models**, you can choose another folder to reuse compatible Whisper files in place. Select the matching model variant to use a file you already have.
+
 ## Build the modified app
 
 The source changes require a fresh desktop build. Follow the [Meetily build instructions](docs/BUILDING.md), including the Windows prerequisites and `llama-helper` sidecar setup. Install the pinned frontend dependencies, then run `pnpm tauri:build` from `frontend`. Meetily - EC uses the original app data identifier to keep the existing database and model location. The Windows fork checks the signed update feed on GitHub. The connector can also read stock Meetily 0.5.0 transcripts.

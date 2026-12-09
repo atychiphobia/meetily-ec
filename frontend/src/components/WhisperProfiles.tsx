@@ -30,6 +30,9 @@ export function WhisperProfiles({ config, onApplied }: {
   const [compute, setCompute] = useState<ComputeStatus | null>(null);
   const [switchingCompute, setSwitchingCompute] = useState(false);
   const [computeError, setComputeError] = useState('');
+  const [sharedFolder, setSharedFolder] = useState<string | null>(null);
+  const [choosingFolder, setChoosingFolder] = useState(false);
+  const [folderError, setFolderError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -39,6 +42,26 @@ export function WhisperProfiles({ config, onApplied }: {
       .catch(() => { if (active) setError('Could not load the two-pass preference.'); });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void invoke<string | null>('whisper_get_shared_folder')
+      .then(folder => { if (active) setSharedFolder(folder); })
+      .catch(() => { if (active) setFolderError('Could not read the shared model setting.'); });
+    return () => { active = false; };
+  }, []);
+
+  async function changeSharedFolder(clear: boolean) {
+    setChoosingFolder(true);
+    setFolderError('');
+    try {
+      setSharedFolder(await invoke<string | null>('whisper_choose_shared_folder', { clear }));
+    } catch (error) {
+      setFolderError(typeof error === 'string' ? error : 'Could not change the shared model folder.');
+    } finally {
+      setChoosingFolder(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -119,6 +142,20 @@ export function WhisperProfiles({ config, onApplied }: {
   return (
     <section className="mb-5 rounded-lg border bg-white p-4">
       <h2 className="font-semibold">Whisper presets</h2>
+      <div className="mt-3 border-b pb-3">
+        <p className="text-sm font-medium">Existing Whisper models</p>
+        <p className="text-sm text-gray-600">
+          Models in Meetily’s standard folder are detected automatically. You can also use compatible models from another folder without copying them.
+        </p>
+        {sharedFolder && <p className="mt-1 break-all text-sm text-gray-600">{sharedFolder}</p>}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={choosingFolder || busy !== null}
+            onClick={() => void changeSharedFolder(false)}>Choose model folder</Button>
+          {sharedFolder && <Button size="sm" variant="ghost" disabled={choosingFolder || busy !== null}
+            onClick={() => void changeSharedFolder(true)}>Forget folder</Button>}
+        </div>
+        {folderError && <p className="mt-2 text-sm text-red-600" role="alert">{folderError}</p>}
+      </div>
       <div className="mt-3 border-b pb-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

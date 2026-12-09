@@ -96,7 +96,9 @@ bundleFiles.forEach(filename => {
 
   // Detect platform from filename
   // Check for tar.gz bundles first (most common for macOS/Linux)
-  if (name.includes('darwin') || name.includes('macos') || name.includes('.dmg') || (name.includes('.app') && name.includes('.tar.gz'))) {
+  if (name === `meetily-ec-${versionClean}-x64.zip` && fs.existsSync(path.join(bundleDir, `${filename}.sig`))) {
+    platform = 'windows-x86_64-portable';
+  } else if (name.includes('darwin') || name.includes('macos') || name.includes('.dmg') || (name.includes('.app') && name.includes('.tar.gz'))) {
     if (name.includes('aarch64') || name.includes('arm64') || name.includes('m1') || name.includes('m2')) {
       platform = 'darwin-aarch64';
     } else if (name.includes('x86_64') || name.includes('x64') || name.includes('intel')) {

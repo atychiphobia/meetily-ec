@@ -9,8 +9,9 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { Button } from './ui/button';
-import { updateService, UpdateInfo, UpdateProgress } from '@/services/updateService';
-import { check, Update } from '@tauri-apps/plugin-updater';
+import { PORTABLE_UPDATE_OPTIONS, UpdateInfo, UpdateProgress } from '@/services/updateService';
+import { check, type DownloadEvent, Update } from '@tauri-apps/plugin-updater';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { toast } from 'sonner';
 
@@ -34,7 +35,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       setError(null);
 
       // Get the update object when dialog opens
-      check().then((updateResult) => {
+      check(updateInfo.portable ? PORTABLE_UPDATE_OPTIONS : undefined).then((updateResult) => {
         if (updateResult?.available) {
           setUpdate(updateResult);
         } else {
@@ -59,7 +60,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
     let updateToUse: Update | null = update;
     if (!updateToUse) {
       try {
-        const updateResult = await check();
+        const updateResult = await check(updateInfo?.portable ? PORTABLE_UPDATE_OPTIONS : undefined);
         if (updateResult?.available) {
           updateToUse = updateResult;
           setUpdate(updateResult);
@@ -88,7 +89,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       let contentLength = 0;
 
       // Use the official Tauri updater API with progress callbacks
-      await updateToUse.downloadAndInstall((event) => {
+      const handleProgress = (event: DownloadEvent) => {
         switch (event.event) {
           case 'Started':
             contentLength = event.data.contentLength || 0;
@@ -122,7 +123,14 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
             });
             break;
         }
-      });
+      };
+
+      if (updateInfo?.portable) {
+        const onProgress = new Channel<DownloadEvent>(handleProgress);
+        await invoke('install_portable_update', { version: updateToUse.version, onProgress });
+        return;
+      }
+      await updateToUse.downloadAndInstall(handleProgress);
 
       console.log('[UpdateDialog] Update installed successfully');
       toast.success('Update installed successfully. The app will restart...');

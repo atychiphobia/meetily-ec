@@ -5,6 +5,8 @@ import { useUpdateCheck } from '@/hooks/useUpdateCheck';
 import { UpdateInfo } from '@/services/updateService';
 import { UpdateDialog } from './UpdateDialog';
 import { setUpdateDialogCallback, showUpdateNotification } from './UpdateNotification';
+import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
 
 interface UpdateCheckContextType {
   updateInfo: UpdateInfo | null;
@@ -17,6 +19,12 @@ const UpdateCheckContext = createContext<UpdateCheckContextType | undefined>(und
 
 export function UpdateCheckProvider({ children }: { children: React.ReactNode }) {
   const [showDialog, setShowDialog] = useState(false);
+
+  useEffect(() => {
+    void invoke<string | null>('portable_update_error')
+      .then(error => { if (error) toast.error(error); })
+      .catch(() => {});
+  }, []);
 
   const handleShowDialog = useCallback(() => {
     setShowDialog(true);

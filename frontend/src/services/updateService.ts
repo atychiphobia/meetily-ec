@@ -12,6 +12,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface UpdateInfo {
   configured?: boolean;
+  portable?: boolean;
   available: boolean;
   currentVersion: string;
   version?: string;
@@ -25,6 +26,8 @@ export interface UpdateProgress {
   total: number;
   percentage: number;
 }
+
+export const PORTABLE_UPDATE_OPTIONS = { target: 'windows-x86_64-portable' };
 
 /**
  * Update Service
@@ -65,11 +68,13 @@ export class UpdateService {
       const currentVersion = await getVersion();
       const configured = await invoke<boolean>('fork_update_feed_configured');
       if (!configured) return { configured: false, available: false, currentVersion };
-      const update = await check();
+      const portable = await invoke<boolean>('is_portable_build');
+      const update = await check(portable ? PORTABLE_UPDATE_OPTIONS : undefined);
 
       if (update?.available) {
         return {
           available: true,
+          portable,
           currentVersion,
           version: update.version,
           date: update.date,

@@ -200,52 +200,47 @@ impl WhisperEngine {
             .clone()
     }
     
-    pub async fn discover_models(&self) -> Result<Vec<ModelInfo>> {
-        let models_dir = &self.models_dir;
+    async fn model_file_status(path: &std::path::Path, size_mb: u32) -> ModelStatus {
+        let Ok(metadata) = fs::metadata(path).await else { return ModelStatus::Missing; };
+        let size = metadata.len();
+        if !metadata.is_file() || size == 0 {
+            return ModelStatus::Missing;
+        }
+        let minimum = u64::from(size_mb) * 9 / 10 * 1024 * 1024;
+        if size >= minimum && size / (1024 * 1024) > 1 && Self::validate_model_file(path).await.is_ok() {
+            ModelStatus::Available
+        } else {
+            ModelStatus::Corrupted { file_size: size, expected_min_size: minimum }
+        }
+    }
+
+    async fn shared_model_path(
+        directories: &[PathBuf],
+        filename: &str,
+        size_mb: u32,
+    ) -> Option<PathBuf> {
+        for directory in directories {
+            let candidate = directory.join(filename);
+            if matches!(Self::model_file_status(&candidate, size_mb).await, ModelStatus::Available) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    pub(super) async fn scan_model_files(models_dir: &std::path::Path) -> Vec<ModelInfo> {
+        let shared_directories = super::commands::shared_model_directories();
         let mut models = Vec::new();
-        // Use centralized model catalog from config.rs
-        let model_configs = WHISPER_MODEL_CATALOG;
-
-        for &(name, filename, size_mb, accuracy, speed, description) in model_configs {
-            let model_path = models_dir.join(filename);
-            let status = if model_path.exists() {
-                // Check if file size is reasonable (at least 1MB for a valid model)
-                match std::fs::metadata(&model_path) {
-                    Ok(metadata) => {
-                        let file_size_bytes = metadata.len();
-                        let file_size_mb = file_size_bytes / (1024 * 1024);
-                        let expected_min_size_mb = (size_mb as f64 * 0.9) as u64; // Allow 90% of expected size as minimum for more accurate corruption detection
-
-                        if file_size_mb >= expected_min_size_mb && file_size_mb > 1 {
-                            // File size looks good, but let's also check if it's a valid GGML file
-                            match self.validate_model_file(&model_path).await {
-                                Ok(_) => ModelStatus::Available,
-                                Err(_) => {
-                                    log::warn!("Model file {} has correct size but appears corrupted (failed validation)",
-                                             filename);
-                                    ModelStatus::Corrupted {
-                                        file_size: file_size_bytes,
-                                        expected_min_size: (expected_min_size_mb * 1024 * 1024) as u64
-                                    }
-                                }
-                            }
-                        } else if file_size_mb > 0 {
-                            log::warn!("Model file {} exists but is corrupted ({} MB, expected ~{} MB)",
-                                     filename, file_size_mb, size_mb);
-                            ModelStatus::Corrupted {
-                                file_size: file_size_bytes,
-                                expected_min_size: (expected_min_size_mb * 1024 * 1024) as u64
-                            }
-                        } else {
-                            ModelStatus::Missing
-                        }
-                    }
-                    Err(_) => ModelStatus::Missing
+        for &(name, filename, size_mb, accuracy, speed, description) in WHISPER_MODEL_CATALOG {
+            let mut model_path = models_dir.join(filename);
+            let mut status = Self::model_file_status(&model_path, size_mb).await;
+            if !matches!(status, ModelStatus::Available) {
+                if let Some(shared_path) = Self::shared_model_path(&shared_directories, filename, size_mb).await {
+                    model_path = shared_path;
+                    status = ModelStatus::Available;
                 }
-            } else {
-                ModelStatus::Missing
-            };
-            
+            }
+
             let model_info = ModelInfo {
                 name: name.to_string(),
                 path: model_path,
@@ -258,7 +253,11 @@ impl WhisperEngine {
             
             models.push(model_info);
         }
-        
+        models
+    }
+
+    pub async fn discover_models(&self) -> Result<Vec<ModelInfo>> {
+        let mut models = Self::scan_model_files(&self.models_dir).await;
         let active_downloads = self.active_downloads.lock().await;
         #[cfg(test)]
         if let Some(hook) = self.test_hook() {
@@ -742,7 +741,7 @@ impl WhisperEngine {
     }
 
     /// Validate if a model file is a valid GGML file by checking its header
-    async fn validate_model_file(&self, model_path: &PathBuf) -> Result<()> {
+    async fn validate_model_file(model_path: &std::path::Path) -> Result<()> {
         use tokio::io::AsyncReadExt;
 
         let mut file = fs::File::open(model_path).await
@@ -773,6 +772,9 @@ impl WhisperEngine {
         };
 
         let model_info = model_info.ok_or_else(|| anyhow!("Model '{}' not found", model_name))?;
+        if model_info.path.parent() != Some(self.models_dir.as_path()) {
+            return Err(anyhow!("This model is shared from another folder. Manage it in that folder."));
+        }
 
         // Check if model is corrupted before allowing deletion
         log::info!("Model '{}' has status: {:?}", model_name, model_info.status);
@@ -865,7 +867,7 @@ impl WhisperEngine {
         }
 
         if result.is_ok() && !active_download.cancellation.is_cancelled() {
-            result = self.validate_model_file(file_path).await;
+            result = Self::validate_model_file(file_path).await;
 
             if result.is_ok() {
                 let expected_min_size = WHISPER_MODEL_CATALOG
@@ -988,6 +990,13 @@ impl WhisperEngine {
             _ => return Err(anyhow!("Unsupported model: {}", model_name)),
         };
 
+        let shared_directories = super::commands::shared_model_directories();
+        if let Some(&(_, filename, size_mb, ..)) = WHISPER_MODEL_CATALOG.iter().find(|entry| entry.0 == model_name) {
+            if Self::shared_model_path(&shared_directories, filename, size_mb).await.is_some() {
+                self.discover_models().await?;
+                return Ok(());
+            }
+        }
         self.download_model_from_url(model_name, model_url, progress_callback).await
     }
 

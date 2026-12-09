@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::path::PathBuf;
 use tauri::{command, Emitter, Manager, AppHandle, Runtime};
 use tauri_plugin_store::StoreExt;
-use crate::config::WHISPER_MODEL_CATALOG;
+use tauri_plugin_dialog::DialogExt;
 use super::acceleration::{gpu_available, gpu_load_failed, WhisperCompute, COMPUTE_PREFERENCE_KEY};
 
 // Global whisper engine
@@ -11,10 +11,80 @@ pub static WHISPER_ENGINE: Mutex<Option<Arc<WhisperEngine>>> = Mutex::new(None);
 
 // Global models directory path (set during app initialization)
 static MODELS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static SHARED_MODELS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+const SHARED_MODELS_KEY: &str = "shared_whisper_models_dir";
+
+fn update_shared_directories<R: Runtime>(app: &AppHandle<R>, selected: Option<PathBuf>) {
+    let mut directories = Vec::new();
+    if let Some(selected) = selected {
+        directories.push(selected);
+    }
+    if let Ok(data) = app.path().app_data_dir() {
+        if let Some(parent) = data.parent() {
+            let original_pro = parent.join("pro.meetily.ai").join("models");
+            if !directories.contains(&original_pro) {
+                directories.push(original_pro);
+            }
+        }
+    }
+    *SHARED_MODELS.lock().unwrap() = directories;
+}
+
+pub(super) fn shared_model_directories() -> Vec<PathBuf> {
+    SHARED_MODELS.lock().unwrap().clone()
+}
+
+#[command]
+pub fn whisper_get_shared_folder(app: AppHandle) -> Option<String> {
+    app.store("preferences.json").ok()?.get(SHARED_MODELS_KEY)?
+        .as_str().map(str::to_owned)
+}
+
+#[command]
+pub async fn whisper_choose_shared_folder(app: AppHandle, clear: bool) -> Result<Option<String>, String> {
+    let directory = if clear {
+        None
+    } else {
+        let dialog = app.dialog().file().set_title("Choose an existing Whisper models folder");
+        let choice = tokio::task::spawn_blocking(move || dialog.blocking_pick_folder())
+            .await.map_err(|error| error.to_string())?;
+        let Some(choice) = choice else { return Ok(whisper_get_shared_folder(app)); };
+        let directory = choice.into_path().map_err(|error| error.to_string())?;
+        if !directory.is_dir() {
+            return Err("Choose a folder containing Whisper model files.".into());
+        }
+        Some(directory)
+    };
+    let store = app.store("preferences.json").map_err(|error| error.to_string())?;
+    let previous = store.get(SHARED_MODELS_KEY);
+    let value = directory.as_ref().map(|directory| directory.to_string_lossy().to_string());
+    if let Some(value) = &value {
+        store.set(SHARED_MODELS_KEY, serde_json::json!(value));
+    } else {
+        store.delete(SHARED_MODELS_KEY);
+    }
+    if let Err(error) = store.save() {
+        if let Some(previous) = previous {
+            store.set(SHARED_MODELS_KEY, previous);
+        } else {
+            store.delete(SHARED_MODELS_KEY);
+        }
+        return Err(format!("Could not save the model folder. {error}"));
+    }
+    update_shared_directories(&app, directory);
+    if let Err(error) = app.emit("whisper-model-folder-changed", ()) {
+        log::warn!("Could not refresh Whisper model status: {error}");
+    }
+    Ok(value)
+}
 
 /// Initialize the models directory path using app_data_dir
 /// This should be called during app setup before whisper_init
 pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
+    let selected = app.store("preferences.json").ok()
+        .and_then(|store| store.get(SHARED_MODELS_KEY))
+        .and_then(|value| value.as_str().map(PathBuf::from));
+    update_shared_directories(app, selected);
     if let Some(mode) = app.store("preferences.json").ok()
         .and_then(|store| store.get(COMPUTE_PREFERENCE_KEY))
         .and_then(|value| serde_json::from_value::<WhisperCompute>(value).ok())
@@ -124,61 +194,9 @@ pub async fn whisper_get_available_models() -> Result<Vec<ModelInfo>, String> {
     } else {
         // Fallback: scan models directory directly without initialized engine
         log::info!("Whisper engine not initialized, scanning models directory directly");
-        discover_models_standalone()
+        let directory = get_models_directory().ok_or("Models directory not initialized")?;
+        Ok(WhisperEngine::scan_model_files(&directory).await)
     }
-}
-
-/// Discover Whisper models by scanning the models directory directly
-/// Used when the Whisper engine isn't initialized (e.g., when using Parakeet for live transcription)
-fn discover_models_standalone() -> Result<Vec<ModelInfo>, String> {
-    use crate::whisper_engine::ModelStatus;
-
-    let models_dir = get_models_directory()
-        .ok_or_else(|| "Models directory not initialized".to_string())?;
-
-    // Whisper models are stored directly in the models directory (not in a whisper subdirectory)
-    let whisper_dir = models_dir.clone();
-
-    log::info!("Scanning for Whisper models in: {}", whisper_dir.display());
-
-    // Use centralized model catalog from config.rs
-    let model_configs = WHISPER_MODEL_CATALOG;
-
-    let mut models = Vec::new();
-
-    for &(name, filename, size_mb, accuracy, speed, description) in model_configs {
-        let model_path = whisper_dir.join(filename);
-        let status = if model_path.exists() {
-            match std::fs::metadata(&model_path) {
-                Ok(metadata) => {
-                    let file_size_mb = metadata.len() / (1024 * 1024);
-                    if file_size_mb >= 1 {
-                        ModelStatus::Available
-                    } else {
-                        ModelStatus::Missing
-                    }
-                }
-                Err(_) => ModelStatus::Missing,
-            }
-        } else {
-            ModelStatus::Missing
-        };
-
-        models.push(ModelInfo {
-            name: name.to_string(),
-            path: model_path,
-            size_mb,
-            status,
-            accuracy: accuracy.to_string(),
-            speed: speed.to_string(),
-            description: description.to_string(),
-        });
-    }
-
-    let downloaded_count = models.iter().filter(|m| matches!(m.status, ModelStatus::Available)).count();
-    log::info!("Found {} downloaded Whisper models", downloaded_count);
-
-    Ok(models)
 }
 
 #[command]
