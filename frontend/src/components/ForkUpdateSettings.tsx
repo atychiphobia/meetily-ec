@@ -19,7 +19,7 @@ export function ForkUpdateSettings() {
       setInfo(result);
       if (result.configured === false) setStatus('No update source is configured for this build.');
       else if (result.available) setOpen(true);
-      else setStatus('Meetily - EC is up to date.');
+      else setStatus(`Meetily - EC ${result.currentVersion} is up to date.`);
     } catch {
       setStatus('Could not check for updates. Try again later.');
     } finally {

@@ -42,7 +42,8 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
         }
       }).catch((err) => {
         console.error('Failed to get update object:', err);
-        setError('Failed to prepare update: ' + (err.message || 'Unknown error'));
+        const message = err instanceof Error ? err.message : String(err);
+        setError('Failed to prepare update: ' + message);
       });
     } else {
       // Reset state when dialog closes
@@ -66,8 +67,9 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
           setError('Update not available');
           return;
         }
-      } catch (err: any) {
-        setError('Failed to get update: ' + (err.message || 'Unknown error'));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError('Failed to get update: ' + message);
         return;
       }
     }
@@ -133,11 +135,12 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
 
       // Relaunch the app
       await relaunch();
-    } catch (err: any) {
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       console.error('Update failed:', err);
-      setError(err.message || 'Failed to download or install update');
+      setError(message);
       setIsDownloading(false);
-      toast.error('Update failed: ' + (err.message || 'Unknown error'));
+      toast.error('Update failed: ' + message);
     }
   };
 
