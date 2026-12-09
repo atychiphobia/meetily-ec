@@ -2,7 +2,7 @@ use log::{debug as log_debug, error as log_error, info as log_info, warn as log_
 use crate::utils::url_origin_for_log;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 use tauri_plugin_store::StoreExt;
 
 use crate::{
@@ -954,12 +954,14 @@ pub async fn api_save_meeting_title<R: Runtime>(
 
 #[tauri::command]
 pub async fn api_save_transcript<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_title: String,
     transcripts: Vec<serde_json::Value>,
     folder_path: Option<String>,
     auth_token: Option<String>,
+    generate_title: Option<bool>,
+    finished_recording: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
         "Transcript save requested; transcript_count={}, folder_configured={}, auth_present={}",
@@ -986,11 +988,63 @@ pub async fn api_save_transcript<R: Runtime>(
         pool,
         &meeting_title,
         &transcripts_to_save,
-        folder_path,
+        folder_path.clone(),
     )
     .await
     {
         Ok(meeting_id) => {
+            let preferences = app.store("preferences.json").ok();
+            let wants_refinement = finished_recording.unwrap_or(false)
+                && preferences.as_ref()
+                    .and_then(|store| store.get("whisper_two_pass"))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false)
+                && SettingsRepository::get_transcript_config(pool).await.ok().flatten()
+                    .is_some_and(|config| {
+                        config.provider == "localWhisper"
+                            && matches!(config.model.as_str(), "large-v3-turbo" | "large-v3-turbo-q5_0")
+                    });
+            let wants_title = generate_title.unwrap_or(false)
+                && preferences.as_ref()
+                    .and_then(|store| store.get("automatic_meeting_titles"))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(true);
+            if wants_refinement || wants_title {
+                let id = meeting_id.clone();
+                let pool = pool.clone();
+                let language = crate::get_language_preference_internal();
+                let mut excerpt = if wants_title {
+                    super::meeting_title::transcript_excerpt(
+                        transcripts_to_save.iter().map(|segment| segment.text.as_str()),
+                    )
+                } else {
+                    String::new()
+                };
+                tauri::async_runtime::spawn(async move {
+                    if wants_refinement {
+                        let refined = match folder_path {
+                            Some(folder) => crate::audio::retranscription::refine_recording(
+                                app.clone(), id.clone(), folder, language,
+                            ).await.is_ok(),
+                            None => false,
+                        };
+                        let _ = app.emit("recording-refinement-finished", serde_json::json!({
+                            "meeting_id": &id,
+                            "refined": refined,
+                        }));
+                        if refined && wants_title {
+                            if let Ok(Some(meeting)) = MeetingsRepository::get_meeting(&pool, &id).await {
+                                excerpt = super::meeting_title::transcript_excerpt(
+                                    meeting.transcripts.iter().map(|segment| segment.text.as_str()),
+                                );
+                            }
+                        }
+                    }
+                    if wants_title && !excerpt.is_empty() {
+                        super::meeting_title::generate_and_save(app, pool, id, meeting_title, excerpt).await;
+                    }
+                });
+            }
             log_info!(
                 "Successfully saved transcript and created meeting with id: {}",
                 meeting_id
@@ -998,7 +1052,8 @@ pub async fn api_save_transcript<R: Runtime>(
             Ok(serde_json::json!({
                 "status": "success",
                 "message": "Transcript saved successfully",
-                "meeting_id": meeting_id
+                "meeting_id": meeting_id,
+                "refining": wants_refinement
             }))
         }
         Err(e) => {

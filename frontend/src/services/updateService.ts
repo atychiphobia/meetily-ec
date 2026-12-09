@@ -8,8 +8,10 @@
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
+import { invoke } from '@tauri-apps/api/core';
 
 export interface UpdateInfo {
+  configured?: boolean;
   available: boolean;
   currentVersion: string;
   version?: string;
@@ -61,6 +63,8 @@ export class UpdateService {
 
     try {
       const currentVersion = await getVersion();
+      const configured = await invoke<boolean>('fork_update_feed_configured');
+      if (!configured) return { configured: false, available: false, currentVersion };
       const update = await check();
 
       if (update?.available) {

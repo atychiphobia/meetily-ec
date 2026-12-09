@@ -246,7 +246,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                     {isRecording ? (
                         <>
                             <div className="flex items-center justify-center mb-3">
-                                <div className={`w-3 h-3 rounded-full ${isPaused ? 'bg-orange-500' : 'bg-blue-500 animate-pulse'}`}></div>
+                                <div className="w-2 h-2 rounded-full recording-level" aria-hidden="true"></div>
                             </div>
                             <p className="text-sm text-gray-600">
                                 {isPaused ? 'Recording paused' : 'Listening for speech...'}

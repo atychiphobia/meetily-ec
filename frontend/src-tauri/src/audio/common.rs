@@ -14,17 +14,26 @@ pub(crate) async fn acquire_engine_lifecycle_lock() -> OwnedMutexGuard<()> {
     ENGINE_LIFECYCLE_LOCK.clone().lock_owned().await
 }
 
-/// Unload the transcription engine after a batch job (import or retranscription).
-/// Skips unloading if a live recording is currently in progress, since recording
-/// uses the same global engine instances.
-pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
-    let _engine_lifecycle_guard = acquire_engine_lifecycle_lock().await;
+pub(crate) fn try_acquire_engine_lifecycle_lock() -> Option<OwnedMutexGuard<()>> {
+    ENGINE_LIFECYCLE_LOCK.clone().try_lock_owned().ok()
+}
 
-    if crate::audio::recording_commands::is_recording().await {
-        log::info!("Skipping model unload after batch: recording in progress");
-        return;
+/// Give a new recording priority over the optional background pass.
+pub(crate) async fn acquire_recording_engine_lifecycle_lock() -> OwnedMutexGuard<()> {
+    let acquire = acquire_engine_lifecycle_lock();
+    tokio::pin!(acquire);
+    let mut interrupt = tokio::time::interval(std::time::Duration::from_millis(100));
+    loop {
+        tokio::select! {
+            biased;
+            guard = &mut acquire => return guard,
+            _ = interrupt.tick() => super::retranscription::interrupt_automatic_retranscription(),
+        }
     }
+}
 
+/// Batch callers hold the engine lifecycle lock through cleanup.
+pub(crate) async fn unload_engine_after_batch(use_parakeet: bool, _guard: &OwnedMutexGuard<()>) {
     if use_parakeet {
         use crate::parakeet_engine::commands::PARAKEET_ENGINE;
         let engine = {

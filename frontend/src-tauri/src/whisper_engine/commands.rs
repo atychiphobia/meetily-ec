@@ -2,7 +2,9 @@ use crate::whisper_engine::{is_download_cancelled, CancelDownloadOutcome, ModelI
 use std::sync::{Arc, Mutex};
 use std::path::PathBuf;
 use tauri::{command, Emitter, Manager, AppHandle, Runtime};
+use tauri_plugin_store::StoreExt;
 use crate::config::WHISPER_MODEL_CATALOG;
+use super::acceleration::{gpu_available, gpu_load_failed, WhisperCompute, COMPUTE_PREFERENCE_KEY};
 
 // Global whisper engine
 pub static WHISPER_ENGINE: Mutex<Option<Arc<WhisperEngine>>> = Mutex::new(None);
@@ -13,6 +15,12 @@ static MODELS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// Initialize the models directory path using app_data_dir
 /// This should be called during app setup before whisper_init
 pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(mode) = app.store("preferences.json").ok()
+        .and_then(|store| store.get(COMPUTE_PREFERENCE_KEY))
+        .and_then(|value| serde_json::from_value::<WhisperCompute>(value).ok())
+    {
+        mode.select();
+    }
     let app_data_dir = app.path().app_data_dir()
         .expect("Failed to get app data dir");
 
@@ -35,6 +43,56 @@ pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
 /// Get the configured models directory
 fn get_models_directory() -> Option<PathBuf> {
     MODELS_DIR.lock().unwrap().clone()
+}
+
+#[derive(serde::Serialize)]
+pub struct WhisperComputeStatus {
+    selected: WhisperCompute,
+    gpu_available: bool,
+    gpu_load_failed: bool,
+}
+
+#[command]
+pub async fn whisper_get_compute() -> Result<WhisperComputeStatus, String> {
+    let gpu_available = tokio::task::spawn_blocking(gpu_available)
+        .await.map_err(|error| error.to_string())?;
+    Ok(WhisperComputeStatus {
+        selected: WhisperCompute::selected(),
+        gpu_available,
+        gpu_load_failed: gpu_load_failed(),
+    })
+}
+
+#[command]
+pub async fn whisper_set_compute(app: AppHandle, mode: WhisperCompute) -> Result<(), String> {
+    if mode == WhisperCompute::Gpu && !whisper_get_compute().await?.gpu_available {
+        return Err("Whisper could not find a supported GPU.".into());
+    }
+    let _guard = crate::audio::common::try_acquire_engine_lifecycle_lock()
+        .ok_or("Wait for transcription to finish before switching processors.")?;
+    if crate::audio::recording_commands::is_recording().await {
+        return Err("Finish the current recording before switching processors.".into());
+    }
+
+    let store = app.store("preferences.json").map_err(|error| error.to_string())?;
+    let value = serde_json::to_value(mode).map_err(|error| error.to_string())?;
+    let previous = store.get(COMPUTE_PREFERENCE_KEY);
+    store.set(COMPUTE_PREFERENCE_KEY, value);
+    if let Err(error) = store.save() {
+        if let Some(previous) = previous {
+            store.set(COMPUTE_PREFERENCE_KEY, previous);
+        } else {
+            store.delete(COMPUTE_PREFERENCE_KEY);
+        }
+        return Err(format!("Could not save the processor setting. {error}"));
+    }
+    mode.select();
+
+    let engine = WHISPER_ENGINE.lock().unwrap().as_ref().cloned();
+    if let Some(engine) = engine {
+        engine.unload_model().await;
+    }
+    Ok(())
 }
 
 #[command]
@@ -128,6 +186,11 @@ pub async fn whisper_load_model(
     app_handle: tauri::AppHandle,
     model_name: String
 ) -> Result<(), String> {
+    let _guard = crate::audio::common::try_acquire_engine_lifecycle_lock()
+        .ok_or("Whisper is busy transcribing.")?;
+    if crate::audio::recording_commands::is_recording().await {
+        return Err("Whisper is busy recording.".into());
+    }
     let engine = {
         let guard = WHISPER_ENGINE.lock().unwrap();
         guard.as_ref().cloned()

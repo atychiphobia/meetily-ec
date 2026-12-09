@@ -3,7 +3,7 @@ import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
 interface UseMeetingOperationsProps {
-  meeting: any;
+  meeting: { id: string } | null;
 }
 
 export function useMeetingOperations({
@@ -12,13 +12,14 @@ export function useMeetingOperations({
 
   // Open meeting folder in file explorer
   const handleOpenMeetingFolder = useCallback(async () => {
+    if (!meeting) return;
     try {
       await invokeTauri('open_meeting_folder', { meetingId: meeting.id });
     } catch (error) {
       console.error('Failed to open meeting folder:', error);
       toast.error(error as string || 'Failed to open recording folder');
     }
-  }, [meeting.id]);
+  }, [meeting?.id]);
 
   return {
     handleOpenMeetingFolder,

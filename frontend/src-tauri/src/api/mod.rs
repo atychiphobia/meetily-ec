@@ -1,4 +1,5 @@
 pub mod api;
+mod meeting_title;
 pub mod commands;
 
 pub use api::*;

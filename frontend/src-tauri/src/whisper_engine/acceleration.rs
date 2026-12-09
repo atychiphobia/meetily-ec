@@ -1,4 +1,51 @@
 use crate::audio::{GpuType, PerformanceTier};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(crate) const COMPUTE_PREFERENCE_KEY: &str = "whisper_compute";
+static PREFER_GPU: AtomicBool = AtomicBool::new(!cfg!(target_os = "windows"));
+static GPU_LOAD_FAILED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WhisperCompute {
+    Cpu,
+    Gpu,
+}
+
+impl WhisperCompute {
+    pub(crate) fn selected() -> Self {
+        if PREFER_GPU.load(Ordering::Relaxed) { Self::Gpu } else { Self::Cpu }
+    }
+
+    pub(crate) fn select(self) {
+        PREFER_GPU.store(self == Self::Gpu, Ordering::Relaxed);
+        GPU_LOAD_FAILED.store(false, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn gpu_load_failed() -> bool {
+    GPU_LOAD_FAILED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn report_gpu_load_failure() {
+    GPU_LOAD_FAILED.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn gpu_available() -> bool {
+    match WhisperCompiledBackend::current() {
+        WhisperCompiledBackend::Cpu => false,
+        #[cfg(feature = "vulkan")]
+        WhisperCompiledBackend::Vulkan => {
+            unsafe extern "C" {
+                fn ggml_backend_vk_get_device_count() -> std::ffi::c_int;
+            }
+            // The pinned Vulkan backend returns zero when driver initialization fails.
+            unsafe { ggml_backend_vk_get_device_count() > 0 }
+        }
+        _ => crate::audio::HardwareProfile::detect().has_gpu_acceleration,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhisperCompiledBackend {
@@ -46,6 +93,9 @@ pub struct WhisperContextAcceleration {
 
 impl WhisperContextAcceleration {
     pub fn status_label(self) -> &'static str {
+        if !self.use_gpu {
+            return "CPU processing only";
+        }
         match (self.compiled_backend, self.flash_attn) {
             (WhisperCompiledBackend::Metal, true) => "Metal GPU with Flash Attention (Ultra-Fast)",
             (WhisperCompiledBackend::Metal, false) => "Metal GPU acceleration",

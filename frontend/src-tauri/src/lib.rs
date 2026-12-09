@@ -550,6 +550,17 @@ pub fn get_language_preference_internal() -> Option<String> {
     LANGUAGE_PREFERENCE.lock().ok().map(|lang| lang.clone())
 }
 
+#[tauri::command]
+fn fork_update_feed_configured<R: Runtime>(app: AppHandle<R>) -> bool {
+    let Some(update) = app.config().plugins.0.get("updater") else {
+        return false;
+    };
+    update.get("pubkey").and_then(|value| value.as_str()).is_some_and(|key| !key.trim().is_empty())
+        && update.get("endpoints").and_then(|value| value.as_array()).is_some_and(|urls| {
+            !urls.is_empty() && urls.iter().all(|url| url.as_str().is_some_and(|url| url.starts_with("https://")))
+        })
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default();
 
@@ -571,7 +582,6 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_log::Builder::new().skip_logger().build())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(whisper_engine::parallel_commands::ParallelProcessorState::new())
         .manage(Arc::new(RwLock::new(
@@ -580,6 +590,9 @@ pub fn run() {
         .manage(audio::init_system_audio_state())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .setup(|_app| {
+            if fork_update_feed_configured(_app.handle().clone()) {
+                _app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let verbose = cfg!(debug_assertions)
                 || std::env::var("MEETILY_DEBUG_LOG")
                     .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
@@ -764,6 +777,8 @@ pub fn run() {
             analytics::commands::track_analytics_transparency_viewed,
             whisper_engine::commands::whisper_init,
             whisper_engine::commands::whisper_get_available_models,
+            whisper_engine::commands::whisper_get_compute,
+            whisper_engine::commands::whisper_set_compute,
             whisper_engine::commands::whisper_load_model,
             whisper_engine::commands::whisper_get_current_model,
             whisper_engine::commands::whisper_is_model_loaded,
@@ -895,6 +910,7 @@ pub fn run() {
             audio::recording_preferences::get_audio_backend_info,
             // Language preference commands
             set_language_preference,
+            fork_update_feed_configured,
             // Notification system commands
             notifications::commands::get_notification_settings,
             notifications::commands::set_notification_settings,

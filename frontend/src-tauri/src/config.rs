@@ -22,7 +22,7 @@ pub const WHISPER_MODEL_CATALOG: &[(&str, &str, u32, &str, &str, &str)] = &[
     ("small", "ggml-small.bin", 466, "Good", "Medium", "Better accuracy, moderate speed"),
     ("medium", "ggml-medium.bin", 1463, "High", "Slow", "High accuracy for professional use"),
     ("large-v3-turbo", "ggml-large-v3-turbo.bin", 1549, "High", "Medium", "Best accuracy with improved speed"),
-    ("large-v3", "ggml-large-v3.bin", 2951, "High", "Slow", "Most Accurate, latest large model"),
+    ("large-v3", "ggml-large-v3.bin", 2951, "High", "Slow", "Full multilingual model for accuracy-first transcription"),
 
     // Q5_1 quantized models (balanced speed/accuracy, slightly better quality than Q5_0)
     ("tiny-q5_1", "ggml-tiny-q5_1.bin", 31, "Decent", "Very Fast", "Quantized tiny model, ~50% faster processing"),

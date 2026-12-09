@@ -1,86 +1,79 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import type { SummaryProcessResponse } from '../../src/types';
 
 const originalCore = { ...await import('@tauri-apps/api/core') };
+const originalEvent = { ...await import('@tauri-apps/api/event') };
 const originalAnalytics = { ...await import('../../src/lib/analytics') };
 const originalPreferences = { ...await import('../../src/lib/summary-language-preferences') };
-const originalToast = { ...await import('sonner') };
 const originalNavigation = { ...await import('next/navigation') };
-const originalConfig = { ...await import('../../src/contexts/ConfigContext') };
-afterAll(() => {
-  mock.module('@tauri-apps/api/core', () => originalCore);
-  mock.module('../../src/lib/analytics', () => originalAnalytics);
-  mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
-  mock.module('sonner', () => originalToast);
-  mock.module('next/navigation', () => originalNavigation);
-  mock.module('../../src/contexts/ConfigContext', () => originalConfig);
-});
+const originalRecording = { ...await import('../../src/contexts/RecordingStateContext') };
 
 let selectedMeeting = 'meeting-a';
-mock.module('next/navigation', () => ({
-  usePathname: () => '/meeting-details', useRouter: () => ({}),
-  useSearchParams: () => new URLSearchParams({ id: selectedMeeting }),
-}));
-mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingState: () => ({ isRecording: false }) }));
-mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary: false }) }));
-const notify = mock(() => {});
-mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
-mock.module('../../src/lib/analytics', () => ({ default: {
-  trackPageView() {}, trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {},
-  trackSummaryGenerationCompleted: async () => {},
-} }));
-mock.module('../../src/lib/summary-language-preferences', () => ({
-  readCachedDetectedSummaryLanguage: async () => null,
-  detectAndCacheSummaryLanguage: async () => ({ language: 'en' }),
-  readMeetingSummaryLanguage: async () => ({ language: 'en', storage: 'metadata' }),
-}));
-const metadata = (id: string) => ({ id, title: id, created_at: '2026-09-01', updated_at: '2026-09-01' });
-let readMetadata: (id: string) => Promise<unknown>;
-let readTranscripts: (id: string) => Promise<unknown>;
+let savedTitle = '';
+let titleEvent: (() => void) | undefined;
+let refinementEvent: ((event: { payload: { meeting_id: string; refined: boolean } }) => void) | undefined;
+const metadata = (id: string) => ({
+  id, title: id, created_at: '2026-09-01', updated_at: '2026-09-01',
+});
 const transcriptPage = {
-  transcripts: [{ id: 'transcript', text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1, has_more: false,
+  transcripts: [{ id: 'transcript', text: 'Meeting transcript', timestamp: '00:00' }],
+  total_count: 1,
+  has_more: false,
 };
-let savedSummary: SummaryProcessResponse;
-const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
-  if (command === 'api_get_meetings') return [];
+let readTranscripts: () => Promise<unknown>;
+
+const invoke = mock(async (command: string, args?: Record<string, unknown>) => {
+  if (command === 'api_get_meetings') return savedTitle ? [{ id: 'meeting-a', title: savedTitle }] : [];
   if (command === 'doodle_sync') return null;
-  if (command === 'api_get_summary') return { ...savedSummary, meeting_id: args!.meetingId };
-  if (command === 'api_get_meeting_metadata') return readMetadata(args!.meetingId as string);
-  if (command === 'api_get_meeting_transcripts') return readTranscripts(args!.meetingId as string);
-  if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
-  if (command === 'api_cancel_summary') return { cancelled: true };
+  if (command === 'api_get_meeting_metadata') return metadata(args!.meetingId as string);
+  if (command === 'api_get_meeting_transcripts') return readTranscripts();
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
-const { SidebarProvider } = await import('../../src/components/Sidebar/SidebarProvider');
-const { useSummaryGeneration } = await import('../../src/hooks/meeting-details/useSummaryGeneration');
-const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeetingData');
+mock.module('@tauri-apps/api/event', () => ({
+  ...originalEvent,
+  listen: async (name: string, callback: NonNullable<typeof refinementEvent>) => {
+    if (name === 'meeting-title-generated') {
+      const onTitle = () => callback({ payload: { meeting_id: '', refined: false } });
+      titleEvent = onTitle;
+      return () => { if (titleEvent === onTitle) titleEvent = undefined; };
+    }
+    if (name === 'recording-refinement-finished') refinementEvent = callback;
+    return () => { if (refinementEvent === callback) refinementEvent = undefined; };
+  },
+}));
+mock.module('next/navigation', () => ({
+  ...originalNavigation,
+  usePathname: () => '/meeting-details',
+  useRouter: () => ({}),
+  useSearchParams: () => new URLSearchParams({ id: selectedMeeting }),
+}));
+mock.module('../../src/contexts/RecordingStateContext', () => ({
+  ...originalRecording, useRecordingState: () => ({ isRecording: false }),
+}));
+mock.module('../../src/lib/analytics', () => ({
+  default: { trackPageView() {}, trackBackendConnection() {} },
+}));
+mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
+mock.module('../../src/components/MeetingDetails/TranscriptPanel', () => ({
+  TranscriptPanel: ({ meetingId }: { meetingId: string }) => <output>{meetingId}</output>,
+}));
 
-// Use a lightweight content view around the actual route, transcript loader, state hooks and polling provider.
-let summaryState: ReturnType<typeof useSummaryGeneration>;
-let refresh: () => Promise<void>;
-let mounts = 0;
-function SummaryView(props: any) {
-  const data = useMeetingData(props);
-  summaryState = useSummaryGeneration({
-    meeting: props.meeting, initialSummary: props.initialSummary, transcripts: data.transcripts,
-    modelConfig: { provider: 'ollama', model: 'test', whisperModel: 'base' }, isModelConfigLoading: false,
-    selectedTemplate: 'daily_standup', setAiSummary: data.setAiSummary, updateMeetingTitle: data.updateMeetingTitle,
-  });
-  refresh = props.onRefetchTranscripts;
-  useEffect(() => { mounts += 1; }, []);
-  return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
-}
-mock.module('../../src/app/meeting-details/page-content', () => ({ default: SummaryView }));
+const { SidebarProvider } = await import('../../src/components/Sidebar/SidebarProvider');
 const { default: MeetingDetails } = await import('../../src/app/meeting-details/page');
+// Keep the legacy hook in Bun's module cache before the other suites replace their Tauri mocks.
+await import('../../src/hooks/meeting-details/useSummaryGeneration');
+
+afterAll(() => {
+  mock.module('@tauri-apps/api/core', () => originalCore);
+  mock.module('@tauri-apps/api/event', () => originalEvent);
+  mock.module('../../src/lib/analytics', () => originalAnalytics);
+  mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
+  mock.module('next/navigation', () => originalNavigation);
+  mock.module('../../src/contexts/RecordingStateContext', () => originalRecording);
+});
 
 let renderer: ReactTestRenderer | undefined;
-const timers = new Map<number, () => Promise<void>>();
-let nextTimer = 0;
-const realSetInterval = globalThis.setInterval;
-const realClearInterval = globalThis.clearInterval;
 const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
 beforeEach(() => {
   Object.defineProperty(globalThis, 'document', {
@@ -88,94 +81,66 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   selectedMeeting = 'meeting-a';
-  readMetadata = async id => metadata(id);
+  savedTitle = '';
   readTranscripts = async () => transcriptPage;
-  savedSummary = { meeting_id: selectedMeeting, status: 'pending', start: 'attempt-a', end: null, data: null, error: null, meetingName: 'Meeting A' };
-  mounts = 0; timers.clear(); invoke.mockClear(); notify.mockClear();
-  globalThis.setInterval = ((callback: () => Promise<void>) => {
-    const id = ++nextTimer; timers.set(id, callback); return id;
-  }) as typeof setInterval;
-  globalThis.clearInterval = ((id: number) => { timers.delete(id); }) as typeof clearInterval;
+  invoke.mockClear();
 });
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = undefined;
-  globalThis.setInterval = realSetInterval;
-  globalThis.clearInterval = realClearInterval;
   if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
   else Reflect.deleteProperty(globalThis, 'document');
 });
+
 async function show() {
   await act(async () => {
     const view = <SidebarProvider><MeetingDetails /></SidebarProvider>;
     if (renderer) renderer.update(view); else renderer = create(view);
   });
 }
-async function tick() {
-  await act(async () => { for (const callback of [...timers.values()]) await callback(); });
-}
-const text = () => JSON.stringify(renderer!.toJSON());
-async function complete(text: string, attempt: string) {
-  savedSummary = { ...savedSummary, status: 'completed', start: attempt, data: { markdown: text } };
-  await tick();
-}
-function deferMetadata() {
-  let resolve!: (value: unknown) => void;
-  readMetadata = () => new Promise(done => { resolve = done; });
-  return async () => { await act(async () => { resolve(metadata(selectedMeeting)); }); };
-}
 
-describe('meeting route transcript refresh', () => {
-  test('navigation waits for the new meeting first transcript page before mounting its view', async () => {
+describe('transcript-only meeting route', () => {
+  test('navigation waits for the selected meeting first transcript page', async () => {
     await show();
-    await complete('Summary A', 'attempt-a');
+    expect(renderer!.root.findByType('output').children).toEqual(['meeting-a']);
+
     selectedMeeting = 'meeting-b';
-    savedSummary = { ...savedSummary, meeting_id: selectedMeeting, status: 'idle', data: null, start: null };
     let resolvePage!: (value: unknown) => void;
     readTranscripts = () => new Promise(resolve => { resolvePage = resolve; });
     await show();
     expect(renderer!.root.findAllByType('output')).toHaveLength(0);
-    expect(mounts).toBe(1);
+
     await act(async () => { resolvePage(transcriptPage); });
-    expect(text()).toContain('meeting-b');
-    expect(summaryState.summaryStatus).toBe('idle');
-    expect(text()).not.toContain('Summary A');
-    expect(mounts).toBe(2);
+    expect(renderer!.root.findByType('output').children).toEqual(['meeting-b']);
+    expect(invoke.mock.calls.some(([command]) => command.includes('summary'))).toBe(false);
   });
 
-  test('completed regeneration survives refresh without reviving the original pending attempt', async () => {
+  test('a generated title updates the open meeting and preserves its loaded transcript', async () => {
     await show();
-    await complete('Summary A', 'attempt-a');
-    await act(async () => { await summaryState.handleRegenerateSummary(); });
-    await complete('Summary B', 'attempt-b');
-    expect(text()).toContain('Summary B');
-    const finishRefresh = deferMetadata();
-    await act(async () => { void refresh(); });
-    expect(text()).toContain('Summary B');
-    expect(timers.size).toBe(0);
-    expect(mounts).toBe(1);
-    await finishRefresh();
-    await tick();
-    expect(summaryState.summaryStatus).toBe('completed');
-    expect(text()).toContain('Summary B');
-    expect(timers.size).toBe(0);
-    expect(mounts).toBe(1);
+    expect(renderer!.root.findByType('h1').children).toEqual(['meeting-a']);
+    invoke.mockClear();
+
+    savedTitle = 'Quarterly planning';
+    await act(async () => { titleEvent!(); });
+    expect(renderer!.root.findByType('h1').children).toEqual(['Quarterly planning']);
+    expect(renderer!.root.findByType('output').children).toEqual(['meeting-a']);
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(['api_get_meetings']);
   });
 
-  test('refresh during regeneration keeps the current attempt and its Stop token', async () => {
+  test('reloads only the meeting whose second pass completed and keeps a failed draft visible', async () => {
     await show();
-    await complete('Summary A', 'attempt-a');
-    await act(async () => { await summaryState.handleRegenerateSummary(); });
-    const currentTimer = [...timers.keys()][0];
-    const finishRefresh = deferMetadata();
-    await act(async () => { void refresh(); });
-    expect([...timers.keys()]).toEqual([currentTimer]);
-    expect(summaryState.summaryStatus).toBe('regenerating');
-    await finishRefresh();
-    expect([...timers.keys()]).toEqual([currentTimer]);
-    expect(summaryState.summaryStatus).toBe('regenerating');
-    await act(async () => { await summaryState.handleStopGeneration(); });
-    expect(invoke.mock.calls.find(([command]) => command === 'api_cancel_summary')?.[1]?.processId).toBe('attempt-b');
-    expect(timers.size).toBe(0);
+    invoke.mockClear();
+    await act(async () => {
+      refinementEvent!({ payload: { meeting_id: 'another-meeting', refined: true } });
+      refinementEvent!({ payload: { meeting_id: 'meeting-a', refined: false } });
+    });
+    expect(invoke.mock.calls).toHaveLength(0);
+    expect(renderer!.root.findByType('output').children).toEqual(['meeting-a']);
+    expect(JSON.stringify(renderer!.toJSON())).toContain('The live transcript is available');
+
+    await act(async () => {
+      refinementEvent!({ payload: { meeting_id: 'meeting-a', refined: true } });
+    });
+    expect(invoke.mock.calls.map(([command]) => command)).toContain('api_get_meeting_transcripts');
   });
 });

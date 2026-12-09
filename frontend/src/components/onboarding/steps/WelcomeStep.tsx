@@ -14,7 +14,7 @@ export function WelcomeStep() {
     },
     {
       icon: Sparkles,
-      title: 'Intelligent summaries & insights',
+      title: 'Automatic meeting titles',
     },
     {
       icon: Cpu,
@@ -24,8 +24,8 @@ export function WelcomeStep() {
 
   return (
     <OnboardingContainer
-      title="Welcome to Meetily"
-      description="Record. Transcribe. Summarize. All on your device."
+      title="Welcome to Meetily - EC"
+      description="Record and transcribe meetings on your device."
       step={1}
       hideProgress={true}
     >

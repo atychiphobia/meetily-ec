@@ -478,7 +478,7 @@ const Sidebar: React.FC = () => {
               <button
                 onClick={handleRecordingToggle}
                 disabled={isRecording}
-                className={`p-2 ${isRecording ? 'bg-red-500 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'} rounded-full transition-colors duration-150 shadow-sm`}
+                className={`p-2 recording-control rounded-full transition-colors duration-150 shadow-sm ${isRecording ? 'cursor-not-allowed opacity-60' : ''}`}
               >
                 {isRecording ? (
                   <Square className="w-5 h-5 text-white" />
@@ -692,7 +692,7 @@ const Sidebar: React.FC = () => {
             {!isCollapsed && (
               <div className="p-3">
                 {/* <span className="text-lg text-center border rounded-full bg-blue-50 border-white font-semibold text-gray-700 mb-2 block items-center">
-                  <span>Meetily</span>
+                  <span>Meetily - EC</span>
                 </span> */}
                 <Logo isCollapsed={isCollapsed} />
 
@@ -779,7 +779,7 @@ const Sidebar: React.FC = () => {
             <button
               onClick={handleRecordingToggle}
               disabled={isRecording}
-              className={`w-full flex items-center justify-center px-3 py-2 text-sm font-medium text-white ${isRecording ? 'bg-red-300 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'} rounded-lg transition-colors shadow-sm`}
+              className={`w-full flex items-center justify-center px-3 py-2 text-sm font-medium recording-control rounded-lg transition-colors shadow-sm ${isRecording ? 'cursor-not-allowed opacity-60' : ''}`}
             >
               {isRecording ? (
                 <>

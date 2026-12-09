@@ -266,19 +266,15 @@ pub async fn start_import<R: Runtime>(
     // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
 
+    let engine_guard = super::common::acquire_engine_lifecycle_lock().await;
     let use_parakeet = provider.as_deref() == Some("parakeet");
-    let result = run_import(
-        app.clone(),
-        source_path,
-        title,
-        language,
-        model,
-        provider,
-    )
-    .await;
-
-    // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(use_parakeet).await;
+    let result = if super::recording_commands::is_recording().await {
+        Err(anyhow!("Finish recording before importing audio"))
+    } else {
+        let result = run_import(app.clone(), source_path, title, language, model, provider).await;
+        super::common::unload_engine_after_batch(use_parakeet, &engine_guard).await;
+        result
+    };
 
     // Guard will automatically clear flag on drop
     // No need for manual: IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);

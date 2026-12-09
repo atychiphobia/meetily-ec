@@ -21,6 +21,7 @@ static RETRANSCRIPTION_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 /// Global flag to signal cancellation
 static RETRANSCRIPTION_CANCELLED: AtomicBool = AtomicBool::new(false);
+static AUTOMATIC_RETRANSCRIPTION: AtomicBool = AtomicBool::new(false);
 
 /// RAII guard for RETRANSCRIPTION_IN_PROGRESS flag
 /// Ensures flag is cleared even if retranscription panics or returns early
@@ -41,6 +42,7 @@ impl RetranscriptionGuard {
 
 impl Drop for RetranscriptionGuard {
     fn drop(&mut self) {
+        AUTOMATIC_RETRANSCRIPTION.store(false, Ordering::SeqCst);
         RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
 }
@@ -59,6 +61,7 @@ pub struct RetranscriptionProgress {
     pub stage: String, // "decoding", "transcribing", "saving"
     pub progress_percentage: u32,
     pub message: String,
+    pub automatic: bool,
 }
 
 /// Result of retranscription
@@ -87,26 +90,52 @@ pub fn cancel_retranscription() {
     RETRANSCRIPTION_CANCELLED.store(true, Ordering::SeqCst);
 }
 
+pub(crate) fn interrupt_automatic_retranscription() {
+    if AUTOMATIC_RETRANSCRIPTION.load(Ordering::SeqCst) {
+        cancel_retranscription();
+    }
+}
+
+pub(crate) async fn refine_recording<R: Runtime>(
+    app: AppHandle<R>,
+    meeting_id: String,
+    folder_path: String,
+    language: Option<String>,
+) -> Result<RetranscriptionResult> {
+    start_retranscription(
+        app, meeting_id, folder_path, language,
+        Some("large-v3".to_string()), Some("whisper".to_string()), true,
+    ).await
+}
+
 /// Start retranscription of a meeting's audio
-pub async fn start_retranscription<R: Runtime>(
+async fn start_retranscription<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
     meeting_folder_path: String,
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    automatic: bool,
 ) -> Result<RetranscriptionResult> {
+    let engine_guard = super::common::acquire_engine_lifecycle_lock().await;
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
 
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
+    AUTOMATIC_RETRANSCRIPTION.store(automatic, Ordering::SeqCst);
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
-    let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider).await;
-
-    // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(use_parakeet).await;
+    let result = if super::recording_commands::is_recording().await {
+        Err(anyhow!("Finish recording before retranscribing audio"))
+    } else {
+        let result = run_retranscription(
+            app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider,
+        ).await;
+        super::common::unload_engine_after_batch(use_parakeet, &engine_guard).await;
+        result
+    };
 
     // Guard will automatically clear flag on drop
     // No need for manual: RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
@@ -317,7 +346,7 @@ async fn run_retranscription<R: Runtime>(
     const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
 
     let mut processable_segments: Vec<crate::audio::vad::SpeechSegment> = Vec::new();
-    for segment in &speech_segments {
+    for segment in speech_segments {
         if segment.samples.len() > MAX_SEGMENT_SAMPLES {
             debug!(
                 "Splitting large segment ({:.0}ms, {} samples) at silence boundaries",
@@ -325,11 +354,11 @@ async fn run_retranscription<R: Runtime>(
                 segment.samples.len()
             );
 
-            let sub_segments = split_segment_at_silence(segment, MAX_SEGMENT_SAMPLES);
+            let sub_segments = split_segment_at_silence(&segment, MAX_SEGMENT_SAMPLES);
             debug!("Split into {} sub-segments", sub_segments.len());
             processable_segments.extend(sub_segments);
         } else {
-            processable_segments.push(segment.clone());
+            processable_segments.push(segment);
         }
     }
 
@@ -340,7 +369,7 @@ async fn run_retranscription<R: Runtime>(
     let mut all_transcripts: Vec<(String, f64, f64)> = Vec::new(); // (text, start_ms, end_ms)
     let mut total_confidence = 0.0f32;
 
-    for (i, segment) in processable_segments.iter().enumerate() {
+    for (i, segment) in processable_segments.into_iter().enumerate() {
         // Check for cancellation before each segment
         if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
             return Err(anyhow!("Retranscription cancelled"));
@@ -372,14 +401,14 @@ async fn run_retranscription<R: Runtime>(
         let (text, conf) = if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
-                .transcribe_audio(segment.samples.clone())
+                .transcribe_audio(segment.samples)
                 .await
                 .map_err(|e| anyhow!("Parakeet transcription failed on segment {}: {}", i, e))?;
             (text, 0.9f32)
         } else {
             let engine = whisper_engine.as_ref().unwrap();
             let (text, conf, _) = engine
-                .transcribe_audio_with_confidence(segment.samples.clone(), language.clone())
+                .transcribe_audio_with_confidence(segment.samples, language.clone())
                 .await
                 .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
             (text, conf)
@@ -389,9 +418,8 @@ async fn run_retranscription<R: Runtime>(
         let trimmed = text.trim();
         if !trimmed.is_empty() {
             debug!(
-                "Segment {}/{}: {:.1}s, conf={:.2}, text='{}'",
-                i + 1, processable_count, segment_duration_sec, conf,
-                if trimmed.len() > 80 { let mut end = 80; while !trimmed.is_char_boundary(end) { end -= 1; } &trimmed[..end] } else { trimmed }
+                "Segment {}/{}: {:.1}s, conf={:.2}",
+                i + 1, processable_count, segment_duration_sec, conf
             );
             all_transcripts.push((text, segment.start_timestamp_ms, segment.end_timestamp_ms));
             total_confidence += conf;
@@ -401,6 +429,9 @@ async fn run_retranscription<R: Runtime>(
     }
 
     let transcribed_count = all_transcripts.len();
+    if transcribed_count == 0 {
+        return Err(anyhow!("Retranscription produced no text"));
+    }
     let avg_confidence = if transcribed_count > 0 {
         total_confidence / transcribed_count as f32
     } else {
@@ -514,6 +545,7 @@ fn emit_progress<R: Runtime>(
             stage: stage.to_string(),
             progress_percentage: progress,
             message: message.to_string(),
+            automatic: AUTOMATIC_RETRANSCRIPTION.load(Ordering::SeqCst),
         },
     );
 }
@@ -804,6 +836,7 @@ pub async fn start_retranscription_command<R: Runtime>(
             language,
             model,
             provider,
+            false,
         )
         .await;
 
@@ -919,9 +952,22 @@ mod tests {
         // Reset flag to known state
         RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
         RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
+        AUTOMATIC_RETRANSCRIPTION.store(false, Ordering::SeqCst);
 
         assert!(!is_retranscription_in_progress());
 
+        interrupt_automatic_retranscription();
+        assert!(!RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));
+        {
+            let _guard = RetranscriptionGuard::acquire().unwrap();
+            AUTOMATIC_RETRANSCRIPTION.store(true, Ordering::SeqCst);
+            interrupt_automatic_retranscription();
+            assert!(RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));
+        }
+        assert!(!AUTOMATIC_RETRANSCRIPTION.load(Ordering::SeqCst));
+        assert!(!is_retranscription_in_progress());
+
+        RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
         // Test cancellation
         cancel_retranscription();
         assert!(RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));

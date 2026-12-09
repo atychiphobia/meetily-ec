@@ -1,7 +1,7 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-    "productName": "meetily",
-    "version": "0.5.0",
+    "productName": "Meetily - EC",
+    "version": "0.5.1",
     "identifier": "com.meetily.ai",
     "build": {
         "frontendDist": "../out",
@@ -12,13 +12,13 @@
     "app": {
         "windows": [
             {
-                "title": "meetily",
+                "title": "Meetily - EC",
                 "width": 1100,
                 "height": 700,
                 "preventOverflow": true,
                 "resizable": true,
                 "fullscreen": false,
-                "theme": "Light",
+                "theme": "Dark",
                 "decorations": true
             }
         ],
@@ -61,6 +61,7 @@
                         "core:menu:default",
                         "core:tray:default",
                         "core:window:allow-set-title",
+                        "core:window:allow-set-theme",
                         "store:default",
                         "notification:default",
                         "notification:allow-is-permission-granted",
@@ -79,10 +80,11 @@
             ]
         }
     },
+    "plugins": {"updater":{"pubkey":"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMxNjA5OTc0NjRBMjFBN0YKUldSL0dxSmtkSmxnTWY4Y1hOYXllNjdZL3hFTytsbm5xenlkeEtJd1ZjV21iR1lVZWtkQUdKREsK","endpoints":["https://github.com/atychiphobia/meetily-ec/releases/latest/download/latest.json"]}},
     "bundle": {
         "active": true,
         "shortDescription": "Privacy-first AI meeting assistant",
-        "longDescription": "Meetily Community Edition is a free, open-source AI meeting assistant. Record meetings, transcribe audio locally and create AI summaries using local models or a provider you choose. Your recordings and transcripts stay on your device.",
+        "longDescription": "Meetily - EC records meetings, transcribes audio locally, and makes saved transcripts available to MCP clients.",
         "category": "Productivity",
         "publisher": "Meetily",
         "homepage": "https://meetily.ai",
@@ -94,7 +96,7 @@
             "app",
             "dmg"
         ],
-        "createUpdaterArtifacts": true,
+        "createUpdaterArtifacts": false,
         "icon": [
             "icons/icon.png",
             "icons/icon_512x512.png",
@@ -124,14 +126,6 @@
         },
         "windows": {
             "signCommand": "powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 -FilePath %1"
-        }
-    },
-    "plugins": {
-        "updater": {
-            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVDQTYzMUQ3ODc5N0M4MkEKUldRcXlKZUgxekdtN09DRkVWSHNpZlJseEVOUmpNd1dDSTNaLzZ3MXJGTnY3WW1pdnlOYjBpbkIK",
-            "endpoints": [
-                "https://github.com/Zackriya-Solutions/meeting-minutes/releases/latest/download/latest.json"
-            ]
         }
     }
 }

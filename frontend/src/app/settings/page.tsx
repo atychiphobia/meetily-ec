@@ -6,9 +6,12 @@ import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { motion } from 'framer-motion';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
+import { WhisperProfiles } from '@/components/WhisperProfiles';
+import { AppearanceSettings } from '@/components/AppearanceSettings';
+import { ForkUpdateSettings } from '@/components/ForkUpdateSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
-import { SummaryModelSettings } from '@/components/SummaryModelSettings';
+import { MeetingIntegrationSettings } from '@/components/MeetingIntegrationSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { useConfig } from '@/contexts/ConfigContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -18,7 +21,7 @@ const TABS = [
   { value: 'general', label: 'General', icon: Settings2 },
   { value: 'recording', label: 'Recordings', icon: Mic },
   { value: 'Transcriptionmodels', label: 'Transcription', icon: DatabaseIcon },
-  { value: 'summaryModels', label: 'Summary', icon: SparkleIcon },
+  { value: 'meetingIntegrations', label: 'AI & MCP', icon: SparkleIcon },
   { value: 'beta', label: 'Beta', icon: FlaskConical }
 ] as const;
 
@@ -110,19 +113,24 @@ export default function SettingsPage() {
             </TabsList>
 
             <TabsContent value="general">
-              <PreferenceSettings />
+              <div className="space-y-4">
+                <AppearanceSettings />
+                <ForkUpdateSettings />
+                <PreferenceSettings />
+              </div>
             </TabsContent>
             <TabsContent value="recording">
               <RecordingSettings />
             </TabsContent>
             <TabsContent value="Transcriptionmodels">
+              <WhisperProfiles config={transcriptModelConfig} onApplied={setTranscriptModelConfig} />
               <TranscriptSettings
                 transcriptModelConfig={transcriptModelConfig}
                 setTranscriptModelConfig={setTranscriptModelConfig}
               />
             </TabsContent>
-            <TabsContent value="summaryModels">
-              <SummaryModelSettings />
+            <TabsContent value="meetingIntegrations">
+              <MeetingIntegrationSettings />
             </TabsContent>
             <TabsContent value="beta" className="mt-6">
               <BetaSettings />

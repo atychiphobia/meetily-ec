@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Analytics from '@/lib/analytics';
+import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import type { SummaryProcessResponse } from '@/types';
@@ -130,8 +131,18 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   }, [serverAddress]);
 
   useEffect(() => {
-    fetchMeetings();
-  }, [serverAddress, fetchMeetings]);
+    let disposed = false;
+    const subscription = listen('meeting-title-generated', () => void fetchMeetings());
+    void subscription.then(() => {
+      if (!disposed) void fetchMeetings();
+    }).catch(() => {
+      if (!disposed) void fetchMeetings();
+    });
+    return () => {
+      disposed = true;
+      void subscription.then(unlisten => unlisten()).catch(() => {});
+    };
+  }, [fetchMeetings]);
 
   useEffect(() => {
     const fetchSettings = async () => {

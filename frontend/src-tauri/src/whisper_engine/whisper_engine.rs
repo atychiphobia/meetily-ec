@@ -13,7 +13,10 @@ use reqwest::Client;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use crate::config::WHISPER_MODEL_CATALOG;
-use super::acceleration::{whisper_context_acceleration_for, WhisperCompiledBackend};
+use super::acceleration::{
+    gpu_available, gpu_load_failed, report_gpu_load_failure, whisper_context_acceleration_for,
+    WhisperCompiledBackend, WhisperCompute,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ModelStatus {
@@ -291,7 +294,7 @@ impl WhisperEngine {
         match model_info.status {
             ModelStatus::Available => {
                 // FIX 5: Check if this model is already loaded
-                if let Some(current_model) = self.current_model.read().await.as_ref() {
+                if let Some(current_model) = self.get_current_model().await {
                     if current_model == model_name {
                         log::info!("Model {} is already loaded, skipping reload", model_name);
                         return Ok(());
@@ -307,18 +310,14 @@ impl WhisperEngine {
                 // PERFORMANCE OPTIMIZATION: Use comprehensive hardware profile for optimal GPU configuration
                 let hardware_profile = crate::audio::HardwareProfile::detect();
                 let adaptive_config = hardware_profile.get_whisper_config();
-                let acceleration = whisper_context_acceleration_for(
+                let mut acceleration = whisper_context_acceleration_for(
                     WhisperCompiledBackend::current(),
                     hardware_profile.gpu_type,
                     hardware_profile.performance_tier,
                 );
-
-                let context_param = WhisperContextParameters {
-                    use_gpu: acceleration.use_gpu,
-                    gpu_device: acceleration.gpu_device,
-                    flash_attn: acceleration.flash_attn,
-                    ..Default::default()
-                };
+                let prefer_gpu = WhisperCompute::selected() == WhisperCompute::Gpu;
+                acceleration.use_gpu &= prefer_gpu && gpu_available();
+                acceleration.flash_attn &= acceleration.use_gpu;
 
                 log::info!(
                     "Whisper acceleration decision: compiled_backend={} runtime_detected_gpu={:?} use_gpu={} flash_attn={} gpu_device={}",
@@ -329,16 +328,33 @@ impl WhisperEngine {
                     acceleration.gpu_device,
                 );
 
-                // PERFORMANCE: Suppress verbose C library logs during model loading
-                // This hides the excessive Metal/GGML initialization logs in release builds
-                let ctx = {
-                    // let _suppressor = crate::whisper_engine::StderrSuppressor::new();
-
-                    // Load whisper context with hardware-optimized parameters
-                    WhisperContext::new_with_params(&model_info.path.to_string_lossy(), context_param)
-                        .map_err(|e| anyhow!("Failed to load model {}: {}", model_name, e))?
-                    // Suppressor dropped here, stderr restored
+                let path = model_info.path.to_string_lossy();
+                let load_context = |use_gpu, flash_attn| {
+                    WhisperContext::new_with_params(&path, WhisperContextParameters {
+                        use_gpu,
+                        gpu_device: acceleration.gpu_device,
+                        flash_attn,
+                        ..Default::default()
+                    })
                 };
+                let mut result = load_context(acceleration.use_gpu, acceleration.flash_attn);
+                if acceleration.use_gpu {
+                    // The weights can load before Whisper initializes the inference backend.
+                    result = result.and_then(|ctx| {
+                        ctx.create_state()?;
+                        Ok(ctx)
+                    });
+                    if let Err(error) = &result {
+                        log::warn!("GPU initialization failed for {model_name}: {error}. Retrying on CPU.");
+                        report_gpu_load_failure();
+                        acceleration.use_gpu = false;
+                        acceleration.flash_attn = false;
+                        result = load_context(false, false);
+                    }
+                } else if prefer_gpu && !gpu_load_failed() {
+                    log::info!("GPU unavailable for {model_name}; using CPU.");
+                }
+                let ctx = result.map_err(|error| anyhow!("Failed to load model {model_name}: {error}"))?;
 
                 // Update current context and model
                 *self.current_context.write().await = Some(ctx);
@@ -596,10 +612,8 @@ impl WhisperEngine {
         params.set_max_len(200);
         params.set_single_segment(false);
 
-        // Set thread count based on hardware (if supported by whisper.cpp)
-        if let Some(_max_threads) = adaptive_config.max_threads {
-            // Note: whisper.cpp may or may not expose thread control through params
-            // Removed debug log to reduce I/O overhead in transcription hot path
+        if self.current_model.read().await.as_deref() == Some("small-q5_1") {
+            params.set_n_threads(i32::from(hardware_profile.cpu_cores.clamp(1, 2)));
         }
 
         let duration_seconds = audio_data.len() as f64 / 16000.0;
@@ -674,6 +688,9 @@ impl WhisperEngine {
             beam_size: adaptive_config.beam_size as i32,
             patience: 1.0,
         });
+        if self.current_model.read().await.as_deref() == Some("small-q5_1") {
+            params.set_n_threads(i32::from(hardware_profile.cpu_cores.clamp(1, 2)));
+        }
 
         let (language_code, should_translate) = match language.as_deref() {
             Some("auto") | None => (None, false),

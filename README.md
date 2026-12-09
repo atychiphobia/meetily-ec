@@ -1,3 +1,11 @@
+# Meetily - EC
+
+Meetily - EC is a Windows-focused fork of [Meetily](https://github.com/Zackriya-Solutions/meetily). It adds Whisper presets, a CPU/GPU switch, optional two-pass transcription, and a read-only transcript integration for AI notes.
+
+[Download the Windows x64 installer](https://github.com/atychiphobia/meetily-ec/releases/latest). Open **Settings → Software updates** to check for a newer version. Meetily checks at startup and verifies each installer before updating.
+
+See [Meetily - EC notes](MEETILY-NOTES.md) for the transcription and notes workflow.
+
 <div align="center" style="border-bottom: none">
     <h1>
         <img src="docs/Meetily-6.png" style="border-radius: 10px;" />

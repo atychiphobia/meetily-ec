@@ -16,6 +16,7 @@ export interface SaveMeetingRequest {
 
 export interface SaveMeetingResponse {
   meeting_id: string;
+  refining?: boolean;
 }
 
 export interface Meeting {
@@ -39,12 +40,16 @@ export class StorageService {
   async saveMeeting(
     meetingTitle: string,
     transcripts: Transcript[],
-    folderPath: string | null
+    folderPath: string | null,
+    generateTitle = false,
+    finishedRecording = false
   ): Promise<SaveMeetingResponse> {
     return invoke<SaveMeetingResponse>('api_save_transcript', {
       meetingTitle,
       transcripts,
       folderPath,
+      generateTitle,
+      finishedRecording,
     });
   }
 

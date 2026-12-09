@@ -106,24 +106,25 @@
   }
 
   .dark {
-    --background: 0 0% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 0 0% 3.9%;
+    color-scheme: dark;
+    --background: 222 29% 10%;
+    --foreground: 215 31% 94%;
+    --card: 222 25% 14%;
     --card-foreground: 0 0% 98%;
-    --popover: 0 0% 3.9%;
+    --popover: 222 25% 16%;
     --popover-foreground: 0 0% 98%;
     --primary: 0 0% 98%;
     --primary-foreground: 0 0% 9%;
-    --secondary: 0 0% 14.9%;
+    --secondary: 219 23% 22%;
     --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 14.9%;
-    --muted-foreground: 0 0% 63.9%;
-    --accent: 0 0% 14.9%;
+    --muted: 220 23% 18%;
+    --muted-foreground: 216 15% 68%;
+    --accent: 217 23% 23%;
     --accent-foreground: 0 0% 98%;
     --destructive: 0 62.8% 30.6%;
     --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 14.9%;
-    --input: 0 0% 14.9%;
+    --border: 219 19% 28%;
+    --input: 219 20% 32%;
     --ring: 0 0% 83.1%;
     --chart-1: 220 70% 50%;
     --chart-2: 160 60% 45%;
@@ -132,6 +133,54 @@
     --chart-5: 340 75% 55%;
   }
 }
+
+/* Theme legacy Tailwind surfaces used by the recorder, sidebar and settings. */
+.dark :is(.bg-white, .bg-gray-50, .bg-neutral-50, [class~="bg-white/90"], [class~="bg-white/80"]) {
+  background-color: hsl(var(--card));
+}
+.dark :is(.bg-gray-100, .bg-gray-200, .bg-slate-100, .bg-gray-300, .bg-neutral-300) {
+  background-color: hsl(var(--muted));
+}
+.dark :is(.hover\:bg-white, .hover\:bg-gray-50, .hover\:bg-gray-100, .hover\:bg-gray-200, .hover\:bg-gray-300):hover {
+  background-color: hsl(var(--accent));
+}
+.dark :is(.text-black, .text-gray-950, .text-gray-900, .text-gray-800, .text-gray-700, .text-neutral-900) {
+  color: hsl(var(--foreground));
+}
+.dark :is(.text-gray-600, .text-gray-500, .text-gray-400, .text-neutral-500, .text-neutral-700) {
+  color: hsl(var(--muted-foreground));
+}
+.dark :is(.hover\:text-gray-900, .hover\:text-black, .hover\:text-gray-800, .hover\:text-gray-700):hover {
+  color: hsl(var(--foreground));
+}
+.dark :is(.border-gray-100, .border-gray-200, .border-gray-300, .border-gray-400, .border-neutral-200) {
+  border-color: hsl(var(--border));
+}
+.dark :is(.bg-blue-50, .bg-blue-100) { background-color: #192c4b; }
+.dark :is(.bg-green-50, .bg-green-100, .bg-emerald-50) { background-color: #15362f; }
+.dark :is(.bg-red-50, .bg-red-100, .bg-pink-50) { background-color: #40232d; }
+.dark :is(.bg-yellow-50, .bg-yellow-100, .bg-amber-50, .bg-orange-50) { background-color: #40321f; }
+.dark :is(.bg-indigo-50, .bg-indigo-100, .bg-purple-50, .bg-purple-100) { background-color: #2e2847; }
+.dark :is(.text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900) { color: #a4c7ff; }
+.dark :is(.text-green-600, .text-green-700, .text-green-800, .text-green-900, .text-emerald-700) { color: #8de0bc; }
+.dark :is(.text-red-500, .text-red-600, .text-red-700, .text-red-800, .text-red-900) { color: #fca5a5; }
+.dark :is(.text-yellow-700, .text-yellow-800, .text-amber-700, .text-amber-800, .text-orange-700) { color: #ffd297; }
+.dark :is(.text-indigo-600, .text-indigo-700, .text-purple-600, .text-purple-700, .text-purple-800) { color: #ceb8ff; }
+.dark :is(.border-blue-200, .border-blue-300) { border-color: #385789; }
+.dark :is(.border-red-200, .border-red-300) { border-color: #75414c; }
+.dark :is(.border-green-200, .border-green-300) { border-color: #38745f; }
+.dark .custom-scrollbar { scrollbar-color: #48566f transparent; }
+.dark .custom-scrollbar::-webkit-scrollbar-thumb { background: #48566f; }
+
+.recording-control {
+  background-color: #091c33;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #345170;
+}
+.recording-control:hover:not(:disabled) { background-color: #183653; }
+.recording-control:focus-visible { outline: 2px solid #7ba8de; outline-offset: 3px; }
+.recording-level { background-color: #45698f; }
+.dark .recording-level { background-color: #7ba8de; }
 
 @layer base {
   * {
