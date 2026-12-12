@@ -1,10 +1,20 @@
 # Meetily - EC
 
-Meetily - EC is a Windows-focused fork of [Meetily](https://github.com/Zackriya-Solutions/meetily). It adds Whisper presets, a CPU/GPU switch, optional two-pass transcription, and a read-only transcript integration for AI notes.
+Meetily EC is a Windows-focused fork of [Meetily](https://github.com/Zackriya-Solutions/meetily) for recording meetings and transcribing them on your computer.
 
-[Download the Windows x64 installer](https://github.com/atychiphobia/meetily-ec/releases/latest). Open **Settings → Software updates** to check for a newer version. Meetily checks at startup and verifies each installer before updating.
+## What’s different in Meetily EC?
 
-See [Meetily - EC notes](MEETILY-NOTES.md) for the transcription and notes workflow.
+- **MCP for Claude and ChatGPT.** The read-only connector lets an AI assistant find saved meetings and read a selected transcript to turn it into notes, decisions, and action items. It does not send audio or change your Meetily database. If you request notes from a hosted AI service, that service receives the selected transcript text. See the [Claude Desktop setup](MEETILY-NOTES.md#claude-desktop) or the [ChatGPT setup](MEETILY-NOTES.md#chatgpt), which requires a Secure MCP Tunnel and workspace permission.
+- **Whisper presets for different laptops.** Choose **Compact** for a lighter workload, **Compressed Turbo** for live transcription with a larger model, or **Two-pass** to keep a live transcript and refine it with Large V3 after you stop. Two-pass mode requires saving the audio.
+- **CPU or GPU, with model reuse.** Pick the compute mode in Transcription settings. You can reuse compatible Whisper models already downloaded by Meetily or stored in another folder.
+- **Automatic meeting titles.** An optional local model suggests a title in the meeting’s main language. A title you enter yourself takes precedence.
+- **Windows installer and portable ZIP.** Both support signed updates through **Settings → General → Software updates**. The portable ZIP can update in a writable folder without administrator rights, starting with version 0.5.3.
+
+[Download Meetily EC for Windows](https://github.com/atychiphobia/meetily-ec/releases/latest) · [Read the full setup guide](MEETILY-NOTES.md)
+
+## Upstream Meetily
+
+The sections below describe the original Meetily project. Use the release link above for Meetily EC builds.
 
 <div align="center" style="border-bottom: none">
     <h1>
